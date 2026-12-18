@@ -14,23 +14,27 @@ using System.Runtime.Loader;
 [DoNotParallelize]
 public class UnusableDataFolderTests
 {
+	// Linux takes ApplicationData from XDG_CONFIG_HOME when it is set, and macOS from HOME alone.
 	private const string ConfigVariable = "XDG_CONFIG_HOME";
+	private const string HomeVariable = "HOME";
 
 	[TestMethod]
 	public void ShouldLaunch_WhenDataFolderCannotBeCreated_ThrowsTheDocumentedExceptionOnEveryCall()
 	{
 		if (OperatingSystem.IsWindows())
 		{
-			Assert.Inconclusive("ApplicationData comes from XDG_CONFIG_HOME only on Unix");
+			Assert.Inconclusive("ApplicationData comes from HOME or XDG_CONFIG_HOME only on Unix");
 		}
 
 		// A file where the folder should be: nothing can be created beneath it, even by root.
 		string blocker = Path.GetTempFileName();
-		string? previous = Environment.GetEnvironmentVariable(ConfigVariable);
+		string? previousConfig = Environment.GetEnvironmentVariable(ConfigVariable);
+		string? previousHome = Environment.GetEnvironmentVariable(HomeVariable);
 		AssemblyLoadContext context = new(nameof(UnusableDataFolderTests), isCollectible: true);
 		try
 		{
 			Environment.SetEnvironmentVariable(ConfigVariable, Path.Combine(blocker, "config"));
+			Environment.SetEnvironmentVariable(HomeVariable, Path.Combine(blocker, "home"));
 
 			Assembly fresh = context.LoadFromAssemblyPath(typeof(SingleAppInstance).Assembly.Location);
 			MethodInfo shouldLaunch = fresh.GetType(typeof(SingleAppInstance).FullName!, throwOnError: true)!
@@ -47,7 +51,8 @@ public class UnusableDataFolderTests
 		}
 		finally
 		{
-			Environment.SetEnvironmentVariable(ConfigVariable, previous);
+			Environment.SetEnvironmentVariable(ConfigVariable, previousConfig);
+			Environment.SetEnvironmentVariable(HomeVariable, previousHome);
 			context.Unload();
 			File.Delete(blocker);
 		}
