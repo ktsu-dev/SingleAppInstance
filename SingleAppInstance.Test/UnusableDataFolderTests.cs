@@ -14,16 +14,18 @@ using System.Runtime.Loader;
 [DoNotParallelize]
 public class UnusableDataFolderTests
 {
-	// Linux takes ApplicationData from XDG_CONFIG_HOME when it is set, and macOS from HOME alone.
+	// Linux takes ApplicationData from XDG_CONFIG_HOME when it is set, and otherwise from HOME.
 	private const string ConfigVariable = "XDG_CONFIG_HOME";
 	private const string HomeVariable = "HOME";
 
 	[TestMethod]
 	public void ShouldLaunch_WhenDataFolderCannotBeCreated_ThrowsTheDocumentedExceptionOnEveryCall()
 	{
-		if (OperatingSystem.IsWindows())
+		// macOS doesn't resolve ApplicationData from a HOME set inside the process, so only Linux, where
+		// #233 was reported, can point it at a folder that can't be created.
+		if (!OperatingSystem.IsLinux())
 		{
-			Assert.Inconclusive("ApplicationData comes from HOME or XDG_CONFIG_HOME only on Unix");
+			Assert.Inconclusive("Only Linux resolves ApplicationData from an in-process HOME or XDG_CONFIG_HOME");
 		}
 
 		// A file where the folder should be: nothing can be created beneath it, even by root.
