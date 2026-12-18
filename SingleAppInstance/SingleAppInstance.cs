@@ -17,8 +17,11 @@ public static class SingleAppInstance
 	// or AOT-safe, and these initializers run on the first ShouldLaunch(), so a trimmed or Native AOT
 	// app would crash before it could decide anything (#221). The folder is the one AppData.Path
 	// resolves to, ApplicationData / AppDomain friendly name, so existing installs keep their PID file.
+	// DoNotVerify, not Create: creating the folder here throws from the type initializer when HOME is
+	// unwritable or unset, breaking the type for the life of the process (#233). WritePidFile creates
+	// the folder inside its fault wrapping instead.
 	internal static string PidDirectoryPath { get; } = Path.Combine(
-		Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
+		Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify),
 		AppDomain.CurrentDomain.FriendlyName);
 	internal static string PidFilePath { get; } = Path.Combine(PidDirectoryPath, $".{nameof(SingleAppInstance)}.pid");
 
