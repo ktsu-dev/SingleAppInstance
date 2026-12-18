@@ -1,4 +1,4 @@
-// Copyright (c) 2023-2026 ktsu-dev contributors
+﻿// Copyright (c) 2023-2026 ktsu-dev contributors
 
 namespace ktsu.SingleAppInstance.Test;
 
@@ -183,6 +183,46 @@ public class SingleAppInstanceTests
 
 		// Assert
 		Assert.IsTrue(result, "Should return true for a running process that matches this application's name in legacy format");
+	}
+
+	[TestMethod]
+	public void IsAlreadyRunning_WithLegacyPidFileWrittenBeforeASameNamedProcessStarted_ShouldReturnFalse()
+	{
+		// Arrange - a stale legacy PID file whose PID has since been recycled onto a process with this
+		// application's name. That is every process the shared dotnet host runs, when the application
+		// itself is launched through it. The file predates the process, so the process cannot have written it.
+		string pidFilePath = SingleAppInstance.PidFilePath;
+		using HelperProcess helper = StartInstanceLookalikeProcess();
+
+		File.WriteAllText(pidFilePath, helper.Process.Id.ToString(CultureInfo.InvariantCulture));
+		File.SetLastWriteTimeUtc(pidFilePath, helper.Process.StartTime.ToUniversalTime() - TimeSpan.FromHours(1));
+
+		// Act
+		bool result = SingleAppInstance.IsAlreadyRunning();
+
+		// Assert
+		Assert.IsFalse(result, "A same-named process that started after the legacy PID file was written holds a recycled PID");
+	}
+
+	[TestMethod]
+	[DataRow(-10, true)]
+	[DataRow(0, true)]
+	[DataRow(10, false)]
+	public void StartedNoLaterThan_ComparesTheStartTimeWithTheFileWriteTime(int startSecondsAfterWrite, bool expected)
+	{
+		DateTime written = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+		bool result = SingleAppInstance.StartedNoLaterThan(() => written.AddSeconds(startSecondsAfterWrite), written);
+
+		Assert.AreEqual(expected, result);
+	}
+
+	[TestMethod]
+	public void StartedNoLaterThan_WhenTheStartTimeCannotBeRead_ShouldReturnTrue()
+	{
+		bool result = SingleAppInstance.StartedNoLaterThan(() => throw new InvalidOperationException(), DateTime.UtcNow);
+
+		Assert.IsTrue(result, "A process whose start time cannot be read keeps the name check alone");
 	}
 
 	[TestMethod]

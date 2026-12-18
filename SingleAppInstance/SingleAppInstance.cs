@@ -1,4 +1,4 @@
-// Copyright (c) 2023-2026 ktsu-dev contributors
+﻿// Copyright (c) 2023-2026 ktsu-dev contributors
 
 namespace ktsu.SingleAppInstance;
 
@@ -380,7 +380,25 @@ public static class SingleAppInstance
 			return PidFileState.NoInstance;
 		}
 
-		return ToState(IsLegacyProcessRunning(filePid));
+		return ToState(IsLegacyProcessRunning(filePid, ReadPidFileLastWriteTimeUtc()));
+	}
+
+	/// <summary>
+	/// Reads when the PID file was last written.
+	/// </summary>
+	/// <returns>The last write time in UTC, or <see langword="null"/> when it cannot be read.</returns>
+	private static DateTime? ReadPidFileLastWriteTimeUtc()
+	{
+		try
+		{
+			// A file that has gone since it was read reports 1601-01-01 rather than throwing.
+			DateTime lastWrite = File.GetLastWriteTimeUtc(PidFilePath);
+			return lastWrite.Year > 1601 ? lastWrite : null;
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			return null;
+		}
 	}
 
 	/// <summary>
@@ -658,6 +676,29 @@ public static class SingleAppInstance
 	}
 
 	/// <summary>
+	/// Checks whether a running process started no later than a legacy PID file naming it was written.
+	/// </summary>
+	/// <param name="readRunningStartTime">Reads the running process's start time.</param>
+	/// <param name="pidFileWrittenUtc">When the PID file was last written, in UTC.</param>
+	/// <returns><c>true</c> if the process started before the file was written or its start time cannot be read; otherwise, <c>false</c>.</returns>
+	/// <remarks>
+	/// <see cref="StartTimeTolerance"/> allows for platforms that derive the start time from clock ticks, and
+	/// for file systems that store write times coarsely.
+	/// </remarks>
+	internal static bool StartedNoLaterThan(Func<DateTime> readRunningStartTime, DateTime pidFileWrittenUtc)
+	{
+		try
+		{
+			return readRunningStartTime().ToUniversalTime() <= pidFileWrittenUtc + StartTimeTolerance;
+		}
+		catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+		{
+			// The start time is unavailable or access to it is denied
+			return true;
+		}
+	}
+
+	/// <summary>
 	/// Checks whether a running process's start time matches the stored one.
 	/// </summary>
 	/// <param name="readRunningStartTime">Reads the running process's start time.</param>
@@ -686,15 +727,26 @@ public static class SingleAppInstance
 	/// Checks if the PID read from a legacy PID file belongs to another running instance of this application.
 	/// </summary>
 	/// <param name="pid">The process ID read from the legacy PID file.</param>
-	/// <returns><c>true</c> if the PID belongs to a running process with the same name as the current process; otherwise, <c>false</c>.</returns>
+	/// <param name="pidFileWrittenUtc">When the legacy PID file was last written, if known.</param>
+	/// <returns>
+	/// <c>true</c> if the PID belongs to a running process with the same name as the current process that
+	/// started no later than the file was written; otherwise, <c>false</c>.
+	/// </returns>
 	/// <remarks>
 	/// The legacy format stores nothing but the PID, so a stale file left behind by an abnormal exit
 	/// will match whatever unrelated process the operating system later recycles that PID onto. The
 	/// running process's name is therefore compared against the current process's name before it is
 	/// treated as another instance, mirroring the identity confirmation the JSON format performs.
 	/// When identity cannot be confirmed the PID is treated as stale so the application still launches.
+	/// <para>
+	/// The name alone cannot tell an application run through the shared <c>dotnet</c> host from any other
+	/// process that host runs, so build servers, language servers and <c>dotnet watch</c> all passed as
+	/// another instance and blocked the launch for as long as they ran. The instance that wrote the file
+	/// was already running when it wrote it, so a process that started after the file was written holds a
+	/// recycled PID and is not that instance.
+	/// </para>
 	/// </remarks>
-	private static bool IsLegacyProcessRunning(int pid)
+	private static bool IsLegacyProcessRunning(int pid, DateTime? pidFileWrittenUtc)
 	{
 		string currentProcessName;
 		using (Process currentProcess = Process.GetCurrentProcess())
@@ -707,7 +759,8 @@ public static class SingleAppInstance
 			using Process runningProcess = Process.GetProcessById(pid);
 
 			return !HasExited(runningProcess) &&
-				IsSameApplicationName(runningProcess.ProcessName, currentProcessName);
+				IsSameApplicationName(runningProcess.ProcessName, currentProcessName) &&
+				(pidFileWrittenUtc is not DateTime writtenUtc || StartedNoLaterThan(() => runningProcess.StartTime, writtenUtc));
 		}
 		catch (ArgumentException)
 		{
