@@ -405,6 +405,24 @@ public static class SingleAppInstance
 	}
 
 	/// <summary>
+	/// The suffix Linux appends to a running process's executable path once that file has been
+	/// unlinked or replaced, as a package manager or self-updater does.
+	/// </summary>
+	private const string LinuxDeletedSuffix = " (deleted)";
+
+	/// <summary>
+	/// Removes the suffix Linux appends to the executable path of a process whose file was replaced,
+	/// so an instance that is still running after an update is still recognised by its path.
+	/// </summary>
+	/// <param name="mainModuleFileName">The running process's main module file name.</param>
+	/// <param name="platform">The platform the process runs on, or <c>null</c> when it is not known.</param>
+	/// <returns>The path as it was when the process started.</returns>
+	internal static string WithoutLinuxDeletedSuffix(string mainModuleFileName, OSPlatform? platform) =>
+		platform == OSPlatform.Linux && mainModuleFileName.EndsWith(LinuxDeletedSuffix, StringComparison.Ordinal)
+			? mainModuleFileName[..^LinuxDeletedSuffix.Length]
+			: mainModuleFileName;
+
+	/// <summary>
 	/// Checks if the process described by the stored process info is still running
 	/// and matches the expected application.
 	/// </summary>
@@ -448,7 +466,7 @@ public static class SingleAppInstance
 				return IsStoredProcessRunningByName(storedProcess);
 			}
 
-			return string.Equals(mainModuleFileName, storedProcess.MainModuleFileName, StringComparison.OrdinalIgnoreCase) &&
+			return string.Equals(WithoutLinuxDeletedSuffix(mainModuleFileName, CurrentPlatform), storedProcess.MainModuleFileName, StringComparison.OrdinalIgnoreCase) &&
 				HasStoredStartTime(runningProcess, storedProcess);
 		}
 		catch (ArgumentException)
