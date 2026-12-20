@@ -501,6 +501,54 @@ public class SingleAppInstanceTests
 	}
 
 	[TestMethod]
+	public void IsAlreadyRunning_WhenTheInstancesExecutableWasReplacedOnLinux_ShouldReturnTrue()
+	{
+		// Arrange - a package manager or self-updater replaces the executable while the first instance
+		// runs. Linux then reports the running process's module path with a " (deleted)" suffix (#191).
+		if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+		{
+			Assert.Inconclusive("Only Linux reports a replaced executable with a \" (deleted)\" suffix");
+		}
+
+		string pidFilePath = SingleAppInstance.PidFilePath;
+		using HelperProcess helper = HelperProcess.Start("StartTimeHelper");
+
+		ProcessInfo processInfo = DescribeProcessWithLinuxIdentity(helper.Process);
+		string executable = processInfo.MainModuleFileName!;
+		string update = executable + ".new";
+		File.Copy(executable, update);
+		File.Move(update, executable, overwrite: true);
+		File.WriteAllText(pidFilePath, JsonSerializer.Serialize(processInfo, TestJsonContext.Default.ProcessInfo));
+
+		using (Process replaced = Process.GetProcessById(helper.Process.Id))
+		{
+			Assert.AreEqual(executable + " (deleted)", replaced.MainModule?.FileName, "Linux should report the replaced executable as deleted");
+		}
+
+		// Act
+		bool result = SingleAppInstance.IsAlreadyRunning();
+
+		// Assert
+		Assert.IsTrue(result, "Replacing the executable of a running instance must not make it look like a recycled PID");
+	}
+
+	[TestMethod]
+	public void IsStoredProcessRunning_WhenTheRunningModuleOnlyDiffersByTheLinuxDeletedSuffix_ShouldMatchOnLinuxOnly()
+	{
+		// Arrange
+		using HelperProcess helper = HelperProcess.Start("StartTimeHelper");
+		SingleAppInstance.ProcessInfo storedProcess = DescribeProcessForLibrary(helper.Process);
+		string deleted = storedProcess.MainModuleFileName + " (deleted)";
+
+		// Act
+		bool result = SingleAppInstance.IsStoredProcessRunning(storedProcess, _ => deleted);
+
+		// Assert
+		Assert.AreEqual(RuntimeInformation.IsOSPlatform(OSPlatform.Linux), result,
+			"Only Linux marks a replaced executable with \" (deleted)\", so only there is it the same module");
+	}
+
+	[TestMethod]
 	public void IsAlreadyRunning_WhenWallClockWasSteppedAfterTheInstanceStarted_ShouldReturnTrue()
 	{
 		// Arrange - on Linux the running process's StartTime is the wall clock minus its uptime, so an NTP
