@@ -1,6 +1,6 @@
-## v1.3.82 (patch)
+## v1.3.83-pre.1 (prerelease)
 
-Changes since v1.3.81:
+Changes since v1.3.82:
 
-- [patch] Recognise a running instance after its executable is replaced on Linux (Claude)
+- Bump the ktsu group with 1 update (dependabot[bot])
 
