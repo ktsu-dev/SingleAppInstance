@@ -186,13 +186,18 @@ public class SingleAppInstanceTests
 	}
 
 	[TestMethod]
-	public void IsAlreadyRunning_WithLegacyPidFileWrittenBeforeASameNamedProcessStarted_ShouldReturnFalse()
+	public void IsAlreadyRunning_WithLegacyPidFileWrittenBeforeASameNamedNonHostProcessStarted_ShouldReturnTrue()
 	{
-		// Arrange - a stale legacy PID file whose PID has since been recycled onto a process with this
-		// application's name. That is every process the shared dotnet host runs, when the application
-		// itself is launched through it. The file predates the process, so the process cannot have written it.
+		// Arrange - a running process with this application's own name (not the shared dotnet host) whose
+		// start time reads well after the legacy PID file's write time. On Linux that is what the instance
+		// that wrote the file looks like once the wall clock has stepped forward, since .NET derives another
+		// process's start time from the current clock (#237). Only the dotnet host needs the start-time check.
 		string pidFilePath = SingleAppInstance.PidFilePath;
 		using HelperProcess helper = StartInstanceLookalikeProcess();
+		if (string.Equals(helper.Process.ProcessName, SingleAppInstance.SharedHostProcessName, StringComparison.OrdinalIgnoreCase))
+		{
+			Assert.Inconclusive("The test host runs as the shared dotnet host, so its lookalike cannot stand for a non-host process");
+		}
 
 		File.WriteAllText(pidFilePath, helper.Process.Id.ToString(CultureInfo.InvariantCulture));
 		File.SetLastWriteTimeUtc(pidFilePath, helper.Process.StartTime.ToUniversalTime() - TimeSpan.FromHours(1));
@@ -201,7 +206,34 @@ public class SingleAppInstanceTests
 		bool result = SingleAppInstance.IsAlreadyRunning();
 
 		// Assert
-		Assert.IsFalse(result, "A same-named process that started after the legacy PID file was written holds a recycled PID");
+		Assert.IsTrue(result, "A same-named process that is not the dotnet host blocks on its name, whatever its start time reads");
+	}
+
+	[TestMethod]
+	[DataRow("dotnet", -10, true)]
+	[DataRow("dotnet", 0, true)]
+	[DataRow("dotnet", 10, false)]
+	[DataRow("DOTNET", 10, false)]
+	[DataRow("MyApp", -10, true)]
+	[DataRow("MyApp", 30, true)]
+	[DataRow("MyApp", 3600, true)]
+	public void LegacyStartTimeAllows_ComparesTheStartTimeOnlyForTheSharedHost(string processName, int startSecondsAfterWrite, bool expected)
+	{
+		// A recycled PID on the shared dotnet host started after the file was written (#211). Any other
+		// process keeps blocking even when its start time reads late, as it does on Linux after a clock step (#237).
+		DateTime written = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+		bool result = SingleAppInstance.LegacyStartTimeAllows(processName, () => written.AddSeconds(startSecondsAfterWrite), written);
+
+		Assert.AreEqual(expected, result);
+	}
+
+	[TestMethod]
+	public void LegacyStartTimeAllows_WhenTheWriteTimeIsUnknown_ShouldReturnTrue()
+	{
+		bool result = SingleAppInstance.LegacyStartTimeAllows(SingleAppInstance.SharedHostProcessName, () => DateTime.UtcNow, null);
+
+		Assert.IsTrue(result, "Without a write time there is nothing to compare, so the name check decides");
 	}
 
 	[TestMethod]
