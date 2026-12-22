@@ -210,6 +210,26 @@ public class SingleAppInstanceTests
 	}
 
 	[TestMethod]
+	[DataRow(-1, false)]
+	[DataRow(1, true)]
+	public void IsLegacyProcessRunning_UnderTheSharedHost_ComparesTheStartTimeWithTheFileWriteTime(int writtenHoursAfterStart, bool expected)
+	{
+		// Under the shared dotnet host every process has this application's name, so a recycled PID is told
+		// apart by the start time (#211): a process that started after the file was written cannot have written it.
+		using HelperProcess helper = HelperProcess.Start(SingleAppInstance.SharedHostProcessName);
+		if (!string.Equals(helper.Process.ProcessName, SingleAppInstance.SharedHostProcessName, StringComparison.Ordinal))
+		{
+			Assert.Inconclusive($"Could not launch a helper process named '{SingleAppInstance.SharedHostProcessName}'; it reported '{helper.Process.ProcessName}'");
+		}
+
+		DateTime written = helper.Process.StartTime.ToUniversalTime() + TimeSpan.FromHours(writtenHoursAfterStart);
+
+		bool result = SingleAppInstance.IsLegacyProcessRunning(helper.Process.Id, written, SingleAppInstance.SharedHostProcessName);
+
+		Assert.AreEqual(expected, result);
+	}
+
+	[TestMethod]
 	[DataRow("dotnet", -10, true)]
 	[DataRow("dotnet", 0, true)]
 	[DataRow("dotnet", 10, false)]

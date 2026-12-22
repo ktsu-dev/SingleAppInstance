@@ -775,6 +775,18 @@ public static class SingleAppInstance
 			currentProcessName = currentProcess.ProcessName;
 		}
 
+		return IsLegacyProcessRunning(pid, pidFileWrittenUtc, currentProcessName);
+	}
+
+	/// <summary>
+	/// Checks if the PID read from a legacy PID file belongs to a running instance of the named application.
+	/// </summary>
+	/// <param name="pid">The process ID read from the legacy PID file.</param>
+	/// <param name="pidFileWrittenUtc">When the legacy PID file was last written, if known.</param>
+	/// <param name="currentProcessName">The current process's name, which a test can set to the shared host's.</param>
+	/// <returns><c>true</c> if the PID belongs to another instance; otherwise, <c>false</c>.</returns>
+	internal static bool IsLegacyProcessRunning(int pid, DateTime? pidFileWrittenUtc, string currentProcessName)
+	{
 		try
 		{
 			using Process runningProcess = Process.GetProcessById(pid);
