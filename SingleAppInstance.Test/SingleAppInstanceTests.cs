@@ -992,6 +992,51 @@ public class SingleAppInstanceTests
 	}
 
 	[TestMethod]
+	public void WritePidFile_WhenAnEarlierLaunchWasKilledBeforeTheMove_ShouldLeaveNoTemporaryFile()
+	{
+		// Arrange - a launch with this process's ID was killed between writing its temporary file and
+		// moving it over the PID file, so its finally block never ran (#222)
+		string pidFilePath = SingleAppInstance.PidFilePath;
+		string pattern = Path.GetFileName(pidFilePath) + ".*.tmp";
+		foreach (string leftover in Directory.GetFiles(SingleAppInstance.PidDirectoryPath, pattern))
+		{
+			File.Delete(leftover);
+		}
+
+		string stalePath = SingleAppInstance.TemporaryPidFilePath(Environment.ProcessId);
+		File.WriteAllText(stalePath, "{\"ProcessId\":1");
+
+		// Act
+		SingleAppInstance.WritePidFile();
+
+		// Assert
+		string[] temporaryFiles = Directory.GetFiles(SingleAppInstance.PidDirectoryPath, pattern);
+		Assert.IsEmpty(temporaryFiles, $"A launch should not add to an earlier launch's leftover temporary file: {string.Join(", ", temporaryFiles)}");
+		ProcessInfo? written = JsonSerializer.Deserialize(File.ReadAllText(pidFilePath), TestJsonContext.Default.ProcessInfo);
+		Assert.AreEqual(Environment.ProcessId, written?.ProcessId, "The PID file should describe this process, not the leftover");
+	}
+
+	[TestMethod]
+	public void WritePidFile_FromSeveralThreadsAtOnce_ShouldNotFail()
+	{
+		// Arrange - writes from one process share its temporary file, so they must take turns
+		Task[] writers = [.. Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+		{
+			for (int i = 0; i < 25; i++)
+			{
+				SingleAppInstance.WritePidFile();
+			}
+		}, TestContext.CancellationToken))];
+
+		// Act
+		Task.WaitAll(writers, TestContext.CancellationToken);
+
+		// Assert
+		ProcessInfo? written = JsonSerializer.Deserialize(File.ReadAllText(SingleAppInstance.PidFilePath), TestJsonContext.Default.ProcessInfo);
+		Assert.AreEqual(Environment.ProcessId, written?.ProcessId, "Concurrent writes should leave a whole PID file for this process");
+	}
+
+	[TestMethod]
 	public void TryWritePidFile_WhenPidFileCannotBeReplaced_ShouldThrowNamingThePidFile()
 	{
 		// Arrange - a directory where the PID file belongs is a lasting fault, not another instance
