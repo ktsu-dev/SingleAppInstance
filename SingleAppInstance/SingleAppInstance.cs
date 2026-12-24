@@ -750,8 +750,8 @@ public static class SingleAppInstance
 	/// <param name="pid">The process ID read from the legacy PID file.</param>
 	/// <param name="pidFileWrittenUtc">When the legacy PID file was last written, if known.</param>
 	/// <returns>
-	/// <c>true</c> if the PID belongs to a running process with the same name as the current process that
-	/// started no later than the file was written; otherwise, <c>false</c>.
+	/// <c>true</c> if the PID belongs to a running process with the same name as the current process that,
+	/// when it is the shared <c>dotnet</c> host, started no later than the file was written; otherwise, <c>false</c>.
 	/// </returns>
 	/// <remarks>
 	/// The legacy format stores nothing but the PID, so a stale file left behind by an abnormal exit
@@ -763,8 +763,8 @@ public static class SingleAppInstance
 	/// The name alone cannot tell an application run through the shared <c>dotnet</c> host from any other
 	/// process that host runs, so build servers, language servers and <c>dotnet watch</c> all passed as
 	/// another instance and blocked the launch for as long as they ran. The instance that wrote the file
-	/// was already running when it wrote it, so a process that started after the file was written holds a
-	/// recycled PID and is not that instance.
+	/// was already running when it wrote it, so a <c>dotnet</c> process that started after the file was
+	/// written holds a recycled PID and is not that instance. See <see cref="LegacyStartTimeAllows"/>.
 	/// </para>
 	/// </remarks>
 	private static bool IsLegacyProcessRunning(int pid, DateTime? pidFileWrittenUtc)
@@ -775,13 +775,25 @@ public static class SingleAppInstance
 			currentProcessName = currentProcess.ProcessName;
 		}
 
+		return IsLegacyProcessRunning(pid, pidFileWrittenUtc, currentProcessName);
+	}
+
+	/// <summary>
+	/// Checks if the PID read from a legacy PID file belongs to a running instance of the named application.
+	/// </summary>
+	/// <param name="pid">The process ID read from the legacy PID file.</param>
+	/// <param name="pidFileWrittenUtc">When the legacy PID file was last written, if known.</param>
+	/// <param name="currentProcessName">The current process's name, which a test can set to the shared host's.</param>
+	/// <returns><c>true</c> if the PID belongs to another instance; otherwise, <c>false</c>.</returns>
+	internal static bool IsLegacyProcessRunning(int pid, DateTime? pidFileWrittenUtc, string currentProcessName)
+	{
 		try
 		{
 			using Process runningProcess = Process.GetProcessById(pid);
 
 			return !HasExited(runningProcess) &&
 				IsSameApplicationName(runningProcess.ProcessName, currentProcessName) &&
-				(pidFileWrittenUtc is not DateTime writtenUtc || StartedNoLaterThan(() => runningProcess.StartTime, writtenUtc));
+				LegacyStartTimeAllows(runningProcess.ProcessName, () => runningProcess.StartTime, pidFileWrittenUtc);
 		}
 		catch (ArgumentException)
 		{
@@ -799,6 +811,30 @@ public static class SingleAppInstance
 			return false;
 		}
 	}
+
+	/// <summary>
+	/// The process name of the shared <c>dotnet</c> host, which every application it runs reports as its own.
+	/// </summary>
+	internal const string SharedHostProcessName = "dotnet";
+
+	/// <summary>
+	/// Checks whether a running process with this application's name can still be the instance that wrote a legacy PID file.
+	/// </summary>
+	/// <param name="runningProcessName">The running process's name.</param>
+	/// <param name="readRunningStartTime">Reads the running process's start time.</param>
+	/// <param name="pidFileWrittenUtc">When the legacy PID file was last written, in UTC, if known.</param>
+	/// <returns><c>true</c> unless the process is the shared <c>dotnet</c> host and started after the file was written.</returns>
+	/// <remarks>
+	/// The start time is compared only for the shared <c>dotnet</c> host, where a recycled PID lands on a
+	/// process with this application's name (#211). On Linux, .NET derives another process's start time from
+	/// the current wall clock, while the file's write time stays on the clock as it was, so after the clock
+	/// steps forward the instance that wrote the file appears to have started after it. Any other process
+	/// with this application's name therefore keeps blocking on its name alone, as it did before #211 (#237).
+	/// </remarks>
+	internal static bool LegacyStartTimeAllows(string runningProcessName, Func<DateTime> readRunningStartTime, DateTime? pidFileWrittenUtc) =>
+		pidFileWrittenUtc is not DateTime writtenUtc ||
+		!string.Equals(runningProcessName, SharedHostProcessName, StringComparison.OrdinalIgnoreCase) ||
+		StartedNoLaterThan(readRunningStartTime, writtenUtc);
 
 	/// <summary>
 	/// The longest process name some platforms report when asked about a process other than the current one.
