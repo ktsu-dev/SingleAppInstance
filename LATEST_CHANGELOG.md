@@ -1,8 +1,6 @@
-## v1.3.83 (patch)
+## v1.3.84-pre.1 (prerelease)
 
-Changes since v1.3.82:
+Changes since v1.3.83:
 
-- [patch] Name the PID file's temporary file by process ID (Claude)
-- Test the shared host's legacy start-time check against a real process [patch] (Claude)
-- Check a legacy PID's start time only under the dotnet host [patch] (Claude)
+- Bump the ktsu group with 10 updates (dependabot[bot])
 
