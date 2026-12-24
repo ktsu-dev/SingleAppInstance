@@ -1,6 +1,8 @@
-## v1.3.83-pre.2 (prerelease)
+## v1.3.83 (patch)
 
-Changes since v1.3.83-pre.1:
+Changes since v1.3.82:
 
-- Bump Polyfill from 12.0.0 to 12.1.0 (dependabot[bot])
+- [patch] Name the PID file's temporary file by process ID (Claude)
+- Test the shared host's legacy start-time check against a real process [patch] (Claude)
+- Check a legacy PID's start time only under the dotnet host [patch] (Claude)
 
