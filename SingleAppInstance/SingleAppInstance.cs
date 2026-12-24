@@ -872,6 +872,10 @@ public static class SingleAppInstance
 	/// The record is written to a temporary file beside the PID file and then moved over it, so a reader
 	/// sees either the previous PID file or the new one and never a partial or interleaved write.
 	/// Replacing the file is retried briefly while another instance holds it.
+	/// The temporary file is named by this process's ID, not a fresh name per launch: a launch killed
+	/// between the write and the move leaves it behind, and a later launch that gets the same ID
+	/// overwrites and removes it, so leftovers stay bounded by the number of IDs ever used (#222).
+	/// Writes from one process take turns, because they share that temporary file.
 	/// </remarks>
 	/// <exception cref="IOException">The PID file stayed in use for every attempt.</exception>
 	/// <exception cref="UnauthorizedAccessException">The PID file could not be replaced.</exception>
@@ -896,8 +900,35 @@ public static class SingleAppInstance
 
 		string json = JsonSerializer.Serialize(processInfo, ProcessInfoJsonContext.Default.ProcessInfo);
 		string pidFilePath = PidFilePath;
-		string temporaryPath = $"{pidFilePath}.{Guid.NewGuid():N}.tmp";
+		string temporaryPath = TemporaryPidFilePath(processInfo.ProcessId);
 
+		lock (PidFileWriteLock)
+		{
+			WriteThroughTemporaryFile(json, temporaryPath, pidFilePath);
+		}
+	}
+
+	/// <summary>
+	/// Serializes this process's writes of the PID file, which all go through one temporary file.
+	/// </summary>
+	private static readonly Lock PidFileWriteLock = new();
+
+	/// <summary>
+	/// Gets the temporary file a process writes its record to before moving it over the PID file.
+	/// </summary>
+	/// <param name="processId">The ID of the process writing the PID file.</param>
+	/// <returns>The path of that process's temporary file, beside the PID file.</returns>
+	internal static string TemporaryPidFilePath(int processId) =>
+		$"{PidFilePath}.{processId.ToString(CultureInfo.InvariantCulture)}.tmp";
+
+	/// <summary>
+	/// Writes the PID file's content to a temporary file and moves it over the PID file.
+	/// </summary>
+	/// <param name="json">The serialized process record.</param>
+	/// <param name="temporaryPath">The temporary file to write first.</param>
+	/// <param name="pidFilePath">The PID file to replace.</param>
+	private static void WriteThroughTemporaryFile(string json, string temporaryPath, string pidFilePath)
+	{
 		try
 		{
 			File.WriteAllText(temporaryPath, json);
